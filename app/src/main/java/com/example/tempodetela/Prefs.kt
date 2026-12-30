@@ -4,6 +4,7 @@ import android.content.Context
 import android.os.SystemClock
 import android.provider.Settings
 import android.util.Base64
+import java.time.LocalDate
 import java.security.MessageDigest
 import java.security.SecureRandom
 import javax.crypto.SecretKeyFactory
@@ -72,16 +73,25 @@ object Prefs {
     private fun bootCount(c: Context): Int =
         Settings.Global.getInt(c.contentResolver, Settings.Global.BOOT_COUNT, 0)
 
-    fun startSession(c: Context, minutes: Int) {
+    private fun sessionEditor(c: Context, minutes: Int, editor: android.content.SharedPreferences.Editor):
+        android.content.SharedPreferences.Editor {
         val ms = minutes * 60_000L
-        sp(c).edit()
+        return editor
             .putBoolean("locked", false)
             .putBoolean("session", true)
+            .putBoolean("challenge_expired_lock", false)
+            .putLong("session_total_ms", ms)
             .putLong("end_elapsed", SystemClock.elapsedRealtime() + ms)
             .putLong("end_wall", System.currentTimeMillis() + ms)
             .putInt("boot", bootCount(c))
-            .apply()
     }
+
+    @Synchronized
+    fun startSession(c: Context, minutes: Int) {
+        sessionEditor(c, minutes, sp(c).edit()).apply()
+    }
+
+    fun sessionDurationMs(c: Context): Long = sp(c).getLong("session_total_ms", 0L)
 
     /** Milissegundos que faltam, ou null se não há sessão em andamento.
      *  Usa o relógio interno (não muda se mexerem na hora do aparelho); após reiniciar, usa a hora do sistema. */
@@ -95,13 +105,78 @@ object Prefs {
         }
     }
 
-    fun lockNow(c: Context) {
-        sp(c).edit().putBoolean("session", false).putBoolean("locked", true).apply()
+    @Synchronized
+    fun lockNow(c: Context, allowChallenges: Boolean = false) {
+        sp(c).edit()
+            .putBoolean("session", false)
+            .putBoolean("locked", true)
+            .putBoolean("challenge_expired_lock", allowChallenges)
+            .apply()
     }
 
     /** Libera o celular e encerra qualquer sessão. */
     fun unlock(c: Context) {
-        sp(c).edit().putBoolean("session", false).putBoolean("locked", false).apply()
+        sp(c).edit().putBoolean("session", false).putBoolean("locked", false)
+            .putBoolean("challenge_expired_lock", false).apply()
         clearFailures(c)
+    }
+    // ----------------------------------------------------------- desafios
+    fun challengeConfig(c: Context): ChallengeConfig {
+        val p = sp(c)
+        val defaults = ChallengeSubject.values().map { it.name }.toSet()
+        val names = p.getStringSet("challenge_subjects", defaults) ?: defaults
+        return ChallengeConfig(
+            enabled = p.getBoolean("challenge_enabled", false),
+            level = p.getInt("challenge_level", 1).coerceIn(0, 2),
+            reward = p.getInt("challenge_reward", 5).coerceIn(1, 30),
+            dailyLimit = p.getInt("challenge_daily_limit", 15).coerceIn(0, 60),
+            subjects = ChallengeSubject.values().filter { it.name in names }.toSet()
+        )
+    }
+
+    @Synchronized
+    fun saveChallengeConfig(c: Context, config: ChallengeConfig) {
+        sp(c).edit()
+            .putBoolean("challenge_enabled", config.enabled)
+            .putInt("challenge_level", config.level.coerceIn(0, 2))
+            .putInt("challenge_reward", config.reward.coerceIn(1, 30))
+            .putInt("challenge_daily_limit", config.dailyLimit.coerceIn(0, 60))
+            .putStringSet("challenge_subjects", config.subjects.map { it.name }.toSet())
+            .apply()
+    }
+
+    private fun today(): Long = LocalDate.now().toEpochDay()
+
+    fun bonusUsedToday(c: Context): Int {
+        val p = sp(c)
+        return BonusRules.usedToday(today(), p.getLong("challenge_day", Long.MIN_VALUE),
+            p.getInt("challenge_bonus_used", 0))
+    }
+
+    fun challengeOffered(c: Context): Boolean =
+        isLocked(c) && sp(c).getBoolean("challenge_expired_lock", false) &&
+            challengeConfig(c).enabled
+
+    fun challengeRewardAvailable(c: Context): Int =
+        if (challengeOffered(c)) BonusRules.available(challengeConfig(c), bonusUsedToday(c)) else 0
+
+    /** Consome o bônus e inicia a sessão no mesmo editor; não encerra o serviço de proteção. */
+    @Synchronized
+    fun grantChallengeReward(c: Context, subject: ChallengeSubject): Int {
+        if (!challengeOffered(c)) return 0
+        val config = challengeConfig(c)
+        if (subject !in config.subjects) return 0
+        val p = sp(c)
+        val date = today()
+        val recordedDay = p.getLong("challenge_day", Long.MIN_VALUE)
+        val used = BonusRules.usedToday(date, recordedDay, p.getInt("challenge_bonus_used", 0))
+        val minutes = BonusRules.available(config, used)
+        if (minutes <= 0) return 0
+        // Não reinicia a cota se o calendário voltar para uma data anterior.
+        sessionEditor(c, minutes, p.edit())
+            .putLong("challenge_day", maxOf(date, recordedDay))
+            .putInt("challenge_bonus_used", used + minutes)
+            .apply()
+        return minutes
     }
 }

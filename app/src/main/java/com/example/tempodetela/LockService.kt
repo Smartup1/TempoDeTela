@@ -88,7 +88,7 @@ class LockService : Service() {
             return
         }
         if (rem <= 0L) {
-            Prefs.lockNow(this)
+            Prefs.lockNow(this, allowChallenges = true)
             shownLocked = true
             showNotification()
             ensureLockScreen()
@@ -153,7 +153,7 @@ class LockService : Service() {
             .setContentIntent(open)
         if (locked) {
             builder.setContentTitle("Celular bloqueado")
-                .setContentText("Digite a senha para liberar")
+                .setContentText(if (Prefs.challengeRewardAvailable(this) > 0) "Conquiste minutos extras ou peça a senha aos pais" else "Digite a senha para liberar")
         } else {
             val rem = (Prefs.remainingMs(this) ?: 0L).coerceAtLeast(0L)
             builder.setContentTitle("Sessão em andamento")

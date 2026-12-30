@@ -32,6 +32,9 @@ import android.view.View
 import android.view.ViewGroup
 import android.view.animation.AccelerateDecelerateInterpolator
 import android.view.animation.DecelerateInterpolator
+import android.widget.ArrayAdapter
+import android.widget.CheckBox
+import android.widget.Spinner
 import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.LinearLayout
@@ -297,7 +300,7 @@ class MainActivity : Activity() {
     }
 
     private fun renderIdle() {
-        content.addView(body("Escolha quanto tempo a criança pode usar. Ao acabar, a tela trava e só a senha libera.", 0xFF6B7280.toInt()).apply {
+        content.addView(body("Escolha quanto tempo a criança pode usar. Ao acabar, a tela trava. Se os pais habilitarem desafios, a criança poderá conquistar minutos extras.", 0xFF6B7280.toInt()).apply {
             setPadding(dp(4), dp(4), dp(4), dp(4))
         })
 
@@ -317,6 +320,21 @@ class MainActivity : Activity() {
             customField = custom
             addView(custom)
             addView(button("▶  Iniciar sessão", 0xFF16A34A.toInt(), Color.WHITE) { startSession() })
+        })
+
+        content.addView(card().apply {
+            addView(section("Desafios educativos"))
+            val config = Prefs.challengeConfig(this@MainActivity)
+            if (config.enabled) {
+                addView(body("Ativos • ${ChallengeBank.levels[config.level]}"))
+                addView(body("${config.reward} min por desafio • até ${config.dailyLimit} min extras por dia"))
+                addView(body("Bônus utilizado hoje: ${Prefs.bonusUsedToday(this@MainActivity)} min"))
+            } else {
+                addView(body("A criança poderá ganhar minutos extras respondendo perguntas. Funciona sem internet."))
+            }
+            addView(button("Configurar desafios", 0xFF2563EB.toInt(), Color.WHITE) {
+                askPin("Senha dos pais") { showChallengeSettings() }
+            })
         })
 
         content.addView(card().apply {
@@ -466,7 +484,8 @@ class MainActivity : Activity() {
         val s = (rem.coerceAtLeast(0L) + 999) / 1000
         label.text = String.format("%02d:%02d:%02d", s / 3600, (s % 3600) / 60, s % 60)
 
-        val total = uiPrefs.getLong("session_total_ms", 0L)
+        val total = Prefs.sessionDurationMs(this).takeIf { it > 0L }
+            ?: uiPrefs.getLong("session_total_ms", 0L)
         ring?.let { r ->
             if (total > 0) r.progress = (rem.toFloat() / total).coerceIn(0f, 1f)
             r.color = when {
@@ -501,6 +520,65 @@ class MainActivity : Activity() {
             }
             .setNegativeButton("Cancelar", null)
             .show()
+    }
+
+    private fun showChallengeSettings() {
+        val config = Prefs.challengeConfig(this)
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(20), dp(8), dp(20), dp(8))
+        }
+        val enabled = CheckBox(this).apply {
+            text = "Permitir desafios ao terminar a sessão"
+            isChecked = config.enabled
+        }
+        box.addView(enabled)
+        box.addView(body("Faixa de idade"))
+        val level = Spinner(this)
+        level.adapter = ArrayAdapter(this, android.R.layout.simple_spinner_dropdown_item, ChallengeBank.levels)
+        level.setSelection(config.level)
+        box.addView(level)
+        box.addView(body("Matérias permitidas"))
+        val choices = ChallengeSubject.values().map { subject ->
+            subject to CheckBox(this).apply {
+                text = subject.label
+                isChecked = subject in config.subjects
+            }
+        }
+        choices.forEach { box.addView(it.second) }
+        box.addView(body("Minutos por desafio de 3 acertos (1–30)"))
+        val reward = numberField("Minutos extras", false).apply { setText(config.reward.toString()) }
+        box.addView(reward)
+        box.addView(body("Limite de bônus por dia (0–60)"))
+        val limit = numberField("Limite diário", false).apply { setText(config.dailyLimit.toString()) }
+        box.addView(limit)
+        box.addView(body("Bloqueios manuais continuam exigindo a senha dos pais."))
+        val scroll = ScrollView(this).apply { addView(box) }
+        val dialog = AlertDialog.Builder(this)
+            .setTitle("Configuração dos desafios")
+            .setView(scroll)
+            .setPositiveButton("Salvar", null)
+            .setNegativeButton("Cancelar", null)
+            .create()
+        dialog.setOnShowListener {
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                val minutes = reward.text.toString().toIntOrNull()
+                val daily = limit.text.toString().toIntOrNull()
+                val subjects = choices.filter { it.second.isChecked }.map { it.first }.toSet()
+                if (minutes == null || minutes !in 1..30 || daily == null || daily !in 0..60) {
+                    toast("Informe minutos por desafio de 1 a 30 e limite diário de 0 a 60")
+                } else if (enabled.isChecked && subjects.isEmpty()) {
+                    toast("Selecione ao menos uma matéria")
+                } else {
+                    Prefs.saveChallengeConfig(this, ChallengeConfig(
+                        enabled.isChecked, level.selectedItemPosition, minutes, daily, subjects
+                    ))
+                    dialog.dismiss()
+                    render()
+                }
+            }
+        }
+        dialog.show()
     }
 
     private fun showChangePin() {

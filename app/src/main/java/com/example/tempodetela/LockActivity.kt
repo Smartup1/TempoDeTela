@@ -2,6 +2,7 @@ package com.example.tempodetela
 
 import android.animation.ObjectAnimator
 import android.app.Activity
+import android.app.AlertDialog
 import android.content.Intent
 import android.content.res.ColorStateList
 import android.graphics.Color
@@ -21,6 +22,7 @@ import android.view.WindowInsets
 import android.view.WindowInsetsController
 import android.view.WindowManager
 import android.view.animation.AccelerateDecelerateInterpolator
+import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
@@ -42,6 +44,8 @@ class LockActivity : Activity() {
     private lateinit var lockIcon: TextView
     private lateinit var keypadContainer: LinearLayout
     private val keys = mutableListOf<TextView>()
+    private lateinit var challengeButton: Button
+    private var challengeDialog: AlertDialog? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -60,6 +64,7 @@ class LockActivity : Activity() {
         hideSystemBars()
         LockService.start(this)
         refreshLockout()
+        refreshChallengeButton()
     }
 
     override fun onPause() {
@@ -70,6 +75,7 @@ class LockActivity : Activity() {
     override fun onDestroy() {
         resumed = false
         handler.removeCallbacksAndMessages(null)
+        challengeDialog?.dismiss()
         super.onDestroy()
     }
 
@@ -148,6 +154,24 @@ class LockActivity : Activity() {
             setPadding(0, dp(8), 0, 0)
         }
         root.addView(msg)
+
+        challengeButton = Button(this).apply {
+            text = "Conquistar minutos extras"
+            isAllCaps = false
+            textSize = 16f
+            setTextColor(Color.WHITE)
+            background = GradientDrawable().apply {
+                cornerRadius = dp(16).toFloat()
+                setColor(0xFF047857.toInt())
+            }
+            setPadding(dp(12), dp(12), dp(12), dp(12))
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { setMargins(0, dp(16), 0, dp(4)) }
+            setOnClickListener { chooseChallenge() }
+        }
+        root.addView(challengeButton)
+        refreshChallengeButton()
 
         dots = TextView(this).apply {
             textSize = 26f
@@ -333,6 +357,126 @@ class LockActivity : Activity() {
     private fun refreshLockout() {
         handler.removeCallbacks(lockoutTick)
         handler.post(lockoutTick)
+    }
+
+    // ---------------------------------------------------------- desafios educativos
+    private fun refreshChallengeButton() {
+        if (!::challengeButton.isInitialized) return
+        val offer = Prefs.challengeOffered(this)
+        val minutes = Prefs.challengeRewardAvailable(this)
+        challengeButton.visibility = if (offer) View.VISIBLE else View.GONE
+        challengeButton.text = if (minutes > 0) "🏆  Conquistar +$minutes min" else "Bônus diário esgotado"
+        // Mantém o botão consultável se o dia mudar enquanto a tela estiver aberta.
+        challengeButton.alpha = if (minutes > 0) 1f else 0.6f
+    }
+
+    private fun chooseChallenge() {
+        val minutes = Prefs.challengeRewardAvailable(this)
+        if (minutes <= 0) {
+            refreshChallengeButton()
+            Toast.makeText(this, "Sem minutos extras disponíveis. Peça ajuda aos pais.", Toast.LENGTH_SHORT).show()
+            return
+        }
+        val config = Prefs.challengeConfig(this)
+        val subjects = ChallengeSubject.values().filter { it in config.subjects }
+        if (subjects.isEmpty()) return
+        challengeDialog = AlertDialog.Builder(this, android.R.style.Theme_Material_Light_Dialog_Alert)
+            .setTitle("Escolha um desafio")
+            .setItems(subjects.map { it.label + " · +" + minutes + " min" }.toTypedArray()) { _, index ->
+                runChallenge(subjects[index], config.level)
+            }
+            .setNegativeButton("Voltar", null)
+            .show()
+    }
+
+    private fun runChallenge(subject: ChallengeSubject, level: Int) {
+        if (Prefs.challengeRewardAvailable(this) <= 0) return
+        var correct = 0
+        var completed = false
+        val seen = mutableSetOf<String>()
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(20), dp(12), dp(20), dp(12))
+        }
+        val scroll = ScrollView(this).apply { addView(box) }
+        val dialog = AlertDialog.Builder(this, android.R.style.Theme_Material_Light_Dialog_Alert)
+            .setTitle(subject.label)
+            .setView(scroll)
+            .setNegativeButton("Voltar", null)
+            .create()
+
+        fun label(text: String, size: Float, bold: Boolean = false): TextView =
+            TextView(this@LockActivity).apply {
+                this.text = text
+                textSize = size
+                setTextColor(0xFF111827.toInt())
+                if (bold) setTypeface(typeface, Typeface.BOLD)
+                setPadding(0, dp(8), 0, dp(8))
+            }
+
+        fun finishChallenge() {
+            if (completed) return
+            completed = true
+            val reward = Prefs.grantChallengeReward(this, subject)
+            dialog.dismiss()
+            if (reward > 0) {
+                // O serviço continua ativo e passa a monitorar a nova sessão.
+                LockService.start(this)
+                Toast.makeText(this, "Parabéns! Você ganhou $reward minutos extras.", Toast.LENGTH_LONG).show()
+                finish()
+            } else {
+                refreshChallengeButton()
+                Toast.makeText(this, "Bônus indisponível. O bloqueio continua ativo.", Toast.LENGTH_LONG).show()
+            }
+        }
+
+        fun showQuestion() {
+            if (completed) return
+            val question = ChallengeBank.next(subject, level, seen)
+            seen.add(question.prompt)
+            box.removeAllViews()
+            scroll.scrollTo(0, 0)
+            box.addView(label("Acertos: $correct de ${ChallengeBank.REQUIRED_CORRECT}", 14f))
+            box.addView(label(question.prompt, 22f, true))
+            var answered = false
+            val buttons = mutableListOf<Button>()
+            question.choices.forEach { option ->
+                val answer = Button(dialog.context).apply {
+                    text = option
+                    isAllCaps = false
+                    textSize = 16f
+                    minimumHeight = dp(48)
+                    setOnClickListener {
+                        if (answered || completed) return@setOnClickListener
+                        answered = true
+                        buttons.forEach { it.isEnabled = false }
+                        val right = option == question.answer
+                        if (right) correct++
+                        if (correct >= ChallengeBank.REQUIRED_CORRECT) {
+                            finishChallenge()
+                        } else {
+                            box.addView(label(
+                                if (right) "Muito bem! Continue."
+                                else "Boa tentativa! A resposta é: ${question.answer}.",
+                                15f, true
+                            ))
+                            box.addView(Button(dialog.context).apply {
+                                text = "Próxima pergunta"
+                                isAllCaps = false
+                                setOnClickListener { showQuestion() }
+                            })
+                        }
+                    }
+                }
+                buttons.add(answer)
+                box.addView(answer)
+            }
+        }
+
+        dialog.setOnDismissListener { refreshChallengeButton() }
+        challengeDialog = dialog
+        showQuestion()
+        dialog.show()
     }
 
     private fun emergencyCall() {
