@@ -115,7 +115,7 @@ class MainActivity : Activity() {
     private fun body(text: String, color: Int = 0xFF374151.toInt()) = TextView(this).apply {
         this.text = text; textSize = 14f; setTextColor(color)
         setPadding(0, dp(2), 0, dp(2)); setLineSpacing(dp(3).toFloat(), 1.0f)
-
+    }
     private fun card(): LinearLayout = LinearLayout(this).apply {
         orientation = LinearLayout.VERTICAL
         setPadding(dp(20), dp(20), dp(20), dp(20))
