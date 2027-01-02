@@ -21,16 +21,6 @@ Bloqueia o celular quando acaba o tempo da sessão. Os responsáveis podem habil
 - A senha dos pais e as chamadas de emergência continuam disponíveis; feche a janela do desafio para acessar esses controles.
 - O tempo extra, assim como a sessão original, é tempo corrido. Rotinas, tarefas domésticas e relatórios ficam para versões futuras.
 
-## Gerar o APK (sem instalar nada no computador)
-1. Crie uma conta grátis em github.com e um repositório novo.
-2. Envie **todos os arquivos desta pasta** (inclusive a pasta `.github`) para o repositório.
-3. Abra a aba **Actions**, escolha **Gerar APK** e espere uns 5 minutos.
-4. Entre na execução concluída e baixe **TempoDeTela-APK** (é um .zip com o `app-debug.apk`).
-5. No celular: abra o APK e permita "instalar apps desconhecidos" quando pedir.
-
-## Gerar o APK pelo Android Studio
-Abra esta pasta no Android Studio e use **Build > Build Bundle(s) / APK(s) > Build APK(s)**.
-O arquivo sai em `app/build/outputs/apk/debug/app-debug.apk`.
 
 ## Primeiro uso (no celular da criança)
 Abra o app, crie a senha e, na tela inicial, conceda as permissões:
